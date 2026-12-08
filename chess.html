@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Online Chess</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.2/chess.js"></script>
+    <style>
+        html, body {
+            overscroll-behavior: none;
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #111827; /* bg-gray-900 */
+            font-family: 'Inter', sans-serif;
+        }
+        .piece { cursor: pointer; user-select: none; }
+        #board {
+            /* Default background, will be overwritten by JS */
+            background-image: url('https://assets-themes.chess.com/image/tru8a/200.png');
+            background-size: cover;
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+        }
+        .highlight-valid { box-shadow: inset 0 0 15px 5px rgba(20, 255, 20, 0.5); }
+        .highlight-selected { box-shadow: inset 0 0 15px 5px rgba(255, 255, 20, 0.7); }
+        .highlight-premove { box-shadow: inset 0 0 15px 5px rgba(255, 165, 0, 0.6); } /* Premove color */
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+    </style>
+</head>
+<body class="text-white">
+
+    <div id="game-setup" class="w-full h-full flex items-center justify-center">
+        <div class="text-center bg-gray-800 p-8 rounded-lg shadow-2xl w-full max-w-md">
+            <h1 class="text-4xl font-bold mb-6">Online Chess</h1>
+            <p id="auth-status" class="text-yellow-400 mb-4">Connecting...</p>
+            <div class="mb-4">
+                <button id="change-theme-btn" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg text-md w-full mb-2">Change Theme</button>
+                <p class="text-sm text-gray-400">Theme: <span id="theme-name-display" class="font-semibold">Default</span></p>
+            </div>
+            <button id="create-game-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg text-xl w-full mb-4" disabled>Create New Game</button>
+            <div class="flex items-center my-4">
+                <hr class="flex-grow border-gray-600"><span class="px-4 text-gray-400">OR</span><hr class="flex-grow border-gray-600">
+            </div>
+            <input type="text" id="game-id-input" placeholder="Enter Game ID to Join" class="bg-gray-700 border border-gray-600 text-white text-lg rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-3.5 mb-4 text-center">
+            <button id="join-game-btn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg text-xl w-full" disabled>Join Game</button>
+        </div>
+    </div>
+
+    <div id="game-view" class="hidden w-full h-full flex-col items-center justify-center p-2 sm:p-4">
+        <div class="w-full max-w-5xl flex justify-between items-center px-4 mb-2 flex-shrink-0">
+            <div id="opponent-timer" class="bg-gray-800 text-2xl sm:text-4xl font-mono p-2 sm:p-4 rounded-lg">10:00</div>
+            <div class="text-center mx-4">
+                <p id="game-status" class="text-lg text-gray-400">Waiting for opponent...</p>
+                <p id="game-id-display" class="text-sm text-gray-500 mt-1 cursor-pointer" title="Click to copy Game ID"></p>
+            </div>
+            <button id="fullscreen-btn" class="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            </button>
+        </div>
+        <div id="board-container" class="flex-grow w-full flex items-center justify-center" style="max-height: calc(100vh - 160px);">
+             <div id="board" class="w-full h-full" style="aspect-ratio: 1/1; max-width: calc(100vh - 160px); max-height: calc(100vh - 160px);"></div>
+        </div>
+        <div class="w-full max-w-5xl flex justify-between items-center px-4 mt-2 flex-shrink-0">
+            <div id="player-timer" class="bg-gray-700 text-2xl sm:text-4xl font-mono p-2 sm:p-4 rounded-lg">10:00</div>
+            <button id="new-game-btn" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-lg text-xl">New Game</button>
+        </div>
+    </div>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.6.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.6.1/firebase-firestore.js"></script>
+
+    <script>
+        // PASTE YOUR FIREBASE CONFIG HERE
+        const firebaseConfig = {
+            apiKey: "AIzaSyA0tb4c6qRnREIWudNDvKWgdOmKBc8RqvM",
+            authDomain: "chess-a3e95.firebaseapp.com",
+            projectId: "chess-a3e95",
+            storageBucket: "chess-a3e95.appspot.com",
+            messagingSenderId: "97707323813",
+            appId: "1:97707323813:web:2a0ccd2edab0bd7772f84c"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        const auth = firebase.auth();
+
+        let chess = new Chess();
+        let gameId = null;
+        let playerColor = null;
+        let gameUnsubscribe = null;
+        let localTimerInterval = null;
+        let selectedSquare = null;
+        let premoves = []; // For storing a queue of premoves
+
+        // --- THEME DATA AND LOGIC ---
+        const themes = [
+            { name: 'Default Wood', board: 'tru8a', pieces: 'c527p' },
+            { name: 'Stone', board: '9rdwe', pieces: 'ejgfv' },
+            { name: 'Green Marble', board: 'green', pieces: 'neo' },
+            { name: 'Blue', board: 'blue', pieces: 'bases' },
+            { name: 'Walnut', board: 'walnut', pieces: 'tournament' }
+        ];
+        let currentThemeIndex = 0;
+        let pieceAssets = {};
+
+        function generatePieceAssets(pieceCode) {
+            const types = ['p', 'r', 'n', 'b', 'q', 'k'];
+            const assets = { w: {}, b: {} };
+            types.forEach(type => {
+                assets.w[type] = `https://assets-themes.chess.com/image/${pieceCode}/150/w${type}.png`;
+                assets.b[type] = `https://assets-themes.chess.com/image/${pieceCode}/150/b${type}.png`;
+            });
+            return assets;
+        }
+
+        function applyTheme(themeIndex) {
+            currentThemeIndex = themeIndex;
+            const theme = themes[themeIndex];
+            document.getElementById('board').style.backgroundImage = `url('https://assets-themes.chess.com/image/${theme.board}/200.png')`;
+            document.getElementById('theme-name-display').textContent = theme.name;
+            pieceAssets = generatePieceAssets(theme.pieces);
+            if (gameId) { renderBoard(); }
+            localStorage.setItem('chessThemeIndex', themeIndex);
+        }
+        // --- END THEME LOGIC ---
+
+        const setupDiv = document.getElementById('game-setup');
+        const gameDiv = document.getElementById('game-view');
+        const createGameBtn = document.getElementById('create-game-btn');
+        const joinGameBtn = document.getElementById('join-game-btn');
+        const gameIdInput = document.getElementById('game-id-input');
+        const boardElement = document.getElementById('board');
+        const gameIdDisplay = document.getElementById('game-id-display');
+        const gameStatus = document.getElementById('game-status');
+        const playerTimer = document.getElementById('player-timer');
+        const opponentTimer = document.getElementById('opponent-timer');
+        const fullscreenBtn = document.getElementById('fullscreen-btn');
+        const authStatus = document.getElementById('auth-status');
+        const newGameBtn = document.getElementById('new-game-btn');
+        const changeThemeBtn = document.getElementById('change-theme-btn');
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedThemeIndex = localStorage.getItem('chessThemeIndex') || 0;
+            applyTheme(parseInt(savedThemeIndex, 10));
+        });
+
+        changeThemeBtn.onclick = () => {
+            const nextThemeIndex = (currentThemeIndex + 1) % themes.length;
+            applyTheme(nextThemeIndex);
+        };
+        newGameBtn.onclick = () => window.location.reload();
+
+        auth.onAuthStateChanged(user => {
+            if (user) {
+                authStatus.textContent = 'Connected!';
+                authStatus.style.color = '#34D399';
+                createGameBtn.disabled = false;
+                joinGameBtn.disabled = false;
+            } else {
+                authStatus.textContent = 'Connection failed. Please refresh.';
+                authStatus.style.color = '#F87171';
+            }
+        });
+        auth.signInAnonymously().catch(error => console.error("Anonymous sign-in failed:", error));
+        
+        createGameBtn.onclick = async () => {
+            if (!auth.currentUser) return alert("Not authenticated yet.");
+            const newGameRef = db.collection('games').doc();
+            const newGameId = newGameRef.id.substr(0, 6).toUpperCase();
+            await db.collection('games').doc(newGameId).set({ fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', pgn: '', whiteTime: 600, blackTime: 600, lastMoveTimestamp: firebase.firestore.FieldValue.serverTimestamp(), status: 'waiting', players: { white: auth.currentUser.uid } });
+            await joinGame(newGameId, 'w');
+        };
+        joinGameBtn.onclick = () => { if (!auth.currentUser) return alert("Not authenticated yet."); const idToJoin = gameIdInput.value.toUpperCase(); if (idToJoin) { joinGame(idToJoin, 'b'); } };
+
+        async function joinGame(id, color) {
+            gameId = id;
+            playerColor = color;
+            const gameRef = db.collection('games').doc(gameId);
+            const gameDoc = await gameRef.get();
+            if (!gameDoc.exists) { alert("Game not found!"); return; }
+            const gameData = gameDoc.data();
+            if (color === 'b' && !(gameData.players && gameData.players.black)) {
+                await gameRef.update({ 'players.black': auth.currentUser.uid, status: 'active', lastMoveTimestamp: firebase.firestore.FieldValue.serverTimestamp() });
+            } else if (color === 'b' && gameData.players.black && gameData.players.black !== auth.currentUser.uid) { alert("This game is already full."); return; }
+            setupDiv.classList.add('hidden');
+            gameDiv.classList.add('flex');
+            gameDiv.classList.remove('hidden');
+            gameIdDisplay.textContent = `Game ID: ${gameId}`;
+            if (gameUnsubscribe) gameUnsubscribe();
+            gameUnsubscribe = gameRef.onSnapshot(handleGameUpdate);
+        }
+        
+        function handleGameUpdate(doc) {
+            const data = doc.data();
+            if (!data) return;
+            const wasGameOver = chess.game_over();
+            chess.load(data.fen);
+
+            if (premoves.length > 0 && chess.turn() === playerColor) {
+                const nextPremove = premoves[0];
+                const tempChess = new Chess(chess.fen());
+                if (tempChess.move(nextPremove)) {
+                    premoves.shift(); // Remove the executed premove from the queue
+                    makeMove(nextPremove);
+                    return;
+                } else {
+                    premoves = []; // Illegal premove, cancel the entire sequence
+                }
+            }
+            
+            renderBoard();
+            
+            if (data.status === 'active' && !wasGameOver) {
+                startLocalTimer(data.whiteTime, data.blackTime, data.lastMoveTimestamp);
+                const turnColor = chess.turn() === 'w' ? 'White' : 'Black';
+                gameStatus.textContent = `${turnColor}'s turn`;
+            } else if (data.status !== 'active') {
+                handleGameOver(data);
+            }
+        }
+        
+        function renderBoard() {
+            boardElement.innerHTML = '';
+            const isFlipped = playerColor === 'b';
+            for (let i = 0; i < 8; i++) { for (let j = 0; j < 8; j++) {
+                const rank = isFlipped ? i + 1 : 8 - i;
+                const file = isFlipped ? String.fromCharCode(97 + (7 - j)) : String.fromCharCode(97 + j);
+                const squareName = file + rank;
+                const squareEl = document.createElement('div');
+                squareEl.dataset.square = squareName;
+                squareEl.className = 'w-full h-full relative flex items-center justify-center';
+                const piece = chess.get(squareName);
+                if (piece) {
+                    const pieceEl = document.createElement('img');
+                    pieceEl.src = pieceAssets[piece.color][piece.type];
+                    pieceEl.className = 'piece w-10/12 h-10/12';
+                    squareEl.appendChild(pieceEl);
+                }
+                squareEl.onclick = () => onSquareClick(squareName);
+                boardElement.appendChild(squareEl);
+            }}
+
+            if (premoves.length > 0) {
+                premoves.forEach(pm => {
+                    document.querySelector(`[data-square="${pm.from}"]`)?.classList.add('highlight-premove');
+                    document.querySelector(`[data-square="${pm.to}"]`)?.classList.add('highlight-premove');
+                });
+            }
+            
+            if (selectedSquare) {
+                document.querySelector(`[data-square="${selectedSquare}"]`).classList.add('highlight-selected');
+                if (chess.turn() === playerColor) {
+                    chess.moves({ square: selectedSquare, verbose: true }).forEach(move => {
+                        document.querySelector(`[data-square="${move.to}"]`).classList.add('highlight-valid');
+                    });
+                }
+            }
+        }
+        
+        const formatTime = (seconds) => { if (seconds < 0) seconds = 0; const min = Math.floor(seconds / 60); const sec = Math.floor(seconds % 60); return `${min}:${sec.toString().padStart(2, '0')}`; };
+
+        function startLocalTimer(wTime, bTime, lastMoveTimestamp) {
+            if (localTimerInterval) clearInterval(localTimerInterval);
+            let whiteTime = wTime; let blackTime = bTime;
+            const elapsedSeconds = (new Date().getTime() - lastMoveTimestamp.toDate().getTime()) / 1000;
+            if (chess.turn() === 'w') { whiteTime -= elapsedSeconds; } else { blackTime -= elapsedSeconds; }
+            updateTimerDisplay(whiteTime, blackTime);
+            localTimerInterval = setInterval(() => {
+                if (chess.game_over()) { clearInterval(localTimerInterval); return; }
+                if (chess.turn() === 'w') { whiteTime--; if (whiteTime <= 0) handleTimeout('w'); } 
+                else { blackTime--; if (blackTime <= 0) handleTimeout('b'); }
+                updateTimerDisplay(whiteTime, blackTime);
+            }, 1000);
+        }
+
+        function updateTimerDisplay(wTime, bTime) {
+            if (playerColor === 'w') { playerTimer.textContent = formatTime(wTime); opponentTimer.textContent = formatTime(bTime); } 
+            else { playerTimer.textContent = formatTime(bTime); opponentTimer.textContent = formatTime(wTime); }
+        }
+
+        function onSquareClick(squareName) {
+            if (chess.game_over()) return;
+
+            // It is NOT my turn, so we are managing the premove queue.
+            if (chess.turn() !== playerColor) {
+                if (selectedSquare) {
+                    premoves.push({ from: selectedSquare, to: squareName, promotion: 'q' });
+                    selectedSquare = null;
+                    renderBoard();
+                } else {
+                    const piece = chess.get(squareName);
+                    if (piece && piece.color === playerColor) {
+                        selectedSquare = squareName;
+                        renderBoard();
+                    } else {
+                        // Clicked on empty/opponent square, cancel all premoves.
+                        premoves = [];
+                        selectedSquare = null;
+                        renderBoard();
+                    }
+                }
+                return;
+            }
+            
+            // It IS my turn. Normal move logic.
+            // Any valid click on our turn should clear premoves.
+            if (premoves.length > 0) premoves = [];
+
+            if (selectedSquare) {
+                const moveAttempt = { from: selectedSquare, to: squareName, promotion: 'q' };
+                const tempChess = new Chess(chess.fen());
+                if (tempChess.move(moveAttempt)) {
+                    makeMove(moveAttempt);
+                }
+                selectedSquare = null;
+                renderBoard();
+            } else {
+                const piece = chess.get(squareName);
+                if (piece && piece.color === playerColor) {
+                    selectedSquare = squareName;
+                    renderBoard();
+                }
+            }
+        }
+
+        async function makeMove(move) {
+            const gameRef = db.collection('games').doc(gameId);
+            const gameDoc = await gameRef.get();
+            const data = gameDoc.data();
+            const localChess = new Chess(data.fen);
+            localChess.move(move);
+            const lastMoveTime = data.lastMoveTimestamp.toDate();
+            const now = firebase.firestore.Timestamp.now();
+            const diffSeconds = (now.toDate().getTime() - lastMoveTime.getTime()) / 1000;
+            let { whiteTime, blackTime } = data;
+            if (playerColor === 'w') { whiteTime -= diffSeconds; } else { blackTime -= diffSeconds; }
+            const updatePayload = { fen: localChess.fen(), pgn: localChess.pgn(), whiteTime: Math.max(0, whiteTime), blackTime: Math.max(0, blackTime), lastMoveTimestamp: now };
+            if (localChess.game_over()) {
+                if (localChess.in_checkmate()) { updatePayload.result = `Checkmate! ${localChess.turn() === 'b' ? 'White' : 'Black'} wins.`; } 
+                else { updatePayload.result = "Draw!"; }
+                updatePayload.status = 'finished';
+            }
+            await gameRef.update(updatePayload);
+        }
+        
+        async function handleTimeout(colorTimedOut) {
+            if (localTimerInterval) clearInterval(localTimerInterval);
+            const winner = colorTimedOut === 'w' ? 'Black' : 'White';
+            const resultText = `${winner} wins on time!`;
+            gameStatus.textContent = resultText;
+            const gameRef = db.collection('games').doc(gameId);
+            const gameDoc = await gameRef.get();
+            if (gameDoc.exists && gameDoc.data().status === 'active') {
+                await gameRef.update({ status: 'finished', result: resultText });
+            }
+        }
+        
+        function handleGameOver(data) {
+            if (localTimerInterval) clearInterval(localTimerInterval);
+            gameStatus.textContent = data.result || "Game Over";
+            newGameBtn.classList.remove('hidden');
+        }
+
+        fullscreenBtn.onclick = () => { if (!document.fullscreenElement) { document.documentElement.requestFullscreen(); } else { document.exitFullscreen(); } };
+        gameIdDisplay.onclick = () => { navigator.clipboard.writeText(gameId).then(() => alert('Game ID copied!')).catch(err => console.error(err)); };
+    </script>
+</body>
+</html>

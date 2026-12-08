@@ -1,0 +1,124 @@
+C:\Users\sharm\Downloads\stockfish-windows-x86-64-universal\stockfish>tree /f
+Folder PATH listing
+Volume serial number is 0AE0-1C71
+C:.
+│   AUTHORS
+│   CITATION.cff
+│   CONTRIBUTING.md
+│   Copying.txt
+│   README.md
+│   stockfish-windows-x86-64-universal.exe
+│   Top CPU Contributors.txt
+│
+├───scripts
+│       check_universal.sh
+│       check_universal_arm.sh
+│       check_universal_macos.sh
+│       check_universal_riscv.sh
+│       get_native_properties.sh
+│       net.sh
+│
+├───src
+│   │   attacks.cpp
+│   │   attacks.h
+│   │   benchmark.cpp
+│   │   benchmark.h
+│   │   bitboard.cpp
+│   │   bitboard.h
+│   │   engine.cpp
+│   │   engine.h
+│   │   evaluate.cpp
+│   │   evaluate.h
+│   │   history.h
+│   │   main.cpp
+│   │   Makefile
+│   │   memory.cpp
+│   │   memory.h
+│   │   misc.cpp
+│   │   misc.h
+│   │   movegen.cpp
+│   │   movegen.h
+│   │   movepick.cpp
+│   │   movepick.h
+│   │   numa.h
+│   │   perft.h
+│   │   position.cpp
+│   │   position.h
+│   │   score.cpp
+│   │   score.h
+│   │   search.cpp
+│   │   search.h
+│   │   shm.h
+│   │   shm_unix.h
+│   │   thread.cpp
+│   │   thread.h
+│   │   thread_native.h
+│   │   timeman.cpp
+│   │   timeman.h
+│   │   tt.cpp
+│   │   tt.h
+│   │   tune.cpp
+│   │   tune.h
+│   │   types.h
+│   │   uci.cpp
+│   │   uci.h
+│   │   ucioption.cpp
+│   │   ucioption.h
+│   │
+│   ├───incbin
+│   │       incbin.h
+│   │       UNLICENCE
+│   │
+│   ├───nnue
+│   │   │   network.cpp
+│   │   │   network.h
+│   │   │   nnue_accumulator.cpp
+│   │   │   nnue_accumulator.h
+│   │   │   nnue_architecture.h
+│   │   │   nnue_common.h
+│   │   │   nnue_feature_transformer.h
+│   │   │   nnue_misc.cpp
+│   │   │   nnue_misc.h
+│   │   │   nnz_helper.h
+│   │   │   simd.h
+│   │   │
+│   │   ├───features
+│   │   │       full_threats.cpp
+│   │   │       full_threats.h
+│   │   │       half_ka_v2_hm.cpp
+│   │   │       half_ka_v2_hm.h
+│   │   │       pp_3wide.cpp
+│   │   │       pp_3wide.h
+│   │   │
+│   │   └───layers
+│   │           affine_transform.h
+│   │           affine_transform_sparse_input.h
+│   │           clipped_relu.h
+│   │           sqr_clipped_relu.h
+│   │
+│   ├───syzygy
+│   │       tbprobe.cpp
+│   │       tbprobe.h
+│   │
+│   └───universal
+│           entry_arm64.cpp
+│           entry_riscv64.cpp
+│           entry_x86.cpp
+│           nnue_embed.cpp
+│           patch_x86_slice.sh
+│           rewrite_asm_sections.awk
+│
+└───wiki
+        Advanced-topics.md
+        Compiling-from-source.md
+        Developers.md
+        Download-and-usage.md
+        Governance-and-responsibilities.md
+        Home.md
+        Regression-Tests.md
+        Stockfish-FAQ.md
+        Terminology.md
+        UCI-Protocol-and-Stockfish-Commands.md
+        Useful-data.md
+        _Footer.md
+
