@@ -1,0 +1,18 @@
+# python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# runtime downloads (optional chess.com online theme pack)
+chess-desktop/assets/online/
+
+# packaging
+build/
+dist/
+*.spec
+
+# editors
+.vscode/
+.idea/
