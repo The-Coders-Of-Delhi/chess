@@ -187,6 +187,12 @@ class GameScreen(QWidget):
         self.analysis_service = analysis
         play.finished_job.connect(self._on_job)
         analysis.finished_job.connect(self._on_job)
+        play.status_changed.connect(self._on_engine_status)
+        analysis.status_changed.connect(self._on_engine_status)
+
+    def _on_engine_status(self, msg: str):
+        if "unreachable" in msg or "error" in msg.lower():
+            self.status_banner.set_status("Engine notice", msg)
 
     def start_game(self, config: dict, player_name: str = "You"):
         self.gen += 1
@@ -401,6 +407,7 @@ class GameScreen(QWidget):
         self._classify_pending()
 
         if session.game_over:
+            self._request_live_analysis()   # the final move deserves a verdict
             self._game_over()
             return
 
@@ -460,14 +467,14 @@ class GameScreen(QWidget):
                 or self.options.get("live_review", True)):
             return
         self.analysis_service.submit_analyse(
-            f"live:{self.gen}", self.session.board, multipv=3,
-            depth=12, movetime=0.35)
+            f"live:{self.gen}:{self.session.ply}", self.session.board,
+            multipv=3, depth=12, movetime=0.35)
 
     def _on_job(self, result):
         parts = result.tag.split(":")
         kind = parts[0]
         if kind == "view":
-            # analysis of a browsed history position
+            # analysis of a browsed history position (tag: view:{ply}:{gen})
             try:
                 ply, gen = int(parts[1]), int(parts[2])
             except (ValueError, IndexError):
@@ -475,6 +482,16 @@ class GameScreen(QWidget):
             if gen != self.gen or self.view_ply != ply or result.error or not result.payload:
                 return
             self._on_view_analysis(result.payload)
+            return
+        if kind == "live":
+            # tag: live:{gen}:{ply} - the ply whose position was analysed
+            try:
+                gen, live_ply = int(parts[1]), int(parts[2])
+            except (ValueError, IndexError):
+                return
+            if gen != self.gen or result.error or not result.payload:
+                return
+            self._on_live_analysis(result.payload, live_ply)
             return
         if not result.tag.endswith(f":{self.gen}"):
             return
@@ -492,8 +509,6 @@ class GameScreen(QWidget):
             return
         if kind == "play":
             self._on_engine_move_ready(result.payload)
-        elif kind == "live":
-            self._on_live_analysis(result.payload)
         elif kind == "hint":
             lines = result.payload
             if lines and self.session:
@@ -576,11 +591,22 @@ class GameScreen(QWidget):
     def _clean_pv(san: str) -> str:
         return re.sub(r"^\d+\.(\.\.)?\s*", "", san)
 
-    def _on_live_analysis(self, lines):
+    def _on_live_analysis(self, lines, ply: Optional[int] = None):
         if not self.session or not lines:
             return
-        board = self.session.board
+        # the job analysed position `ply` - cache under THAT position's fen,
+        # never under the (possibly advanced) current board
+        if ply is not None and 0 <= ply <= self.session.ply:
+            board = self.session.board_at(ply)
+        else:
+            board = self.session.board
         self._cache_live_eval(board, lines)
+        if self.view_ply is not None:
+            self._classify_pending()   # still fill verdicts while browsing
+            return
+        if ply is not None and ply != self.session.ply:
+            self._classify_pending()   # stale view: update verdicts only
+            return
         top = lines[0]
         self._set_bar(top.cp_white, top.mate_white)
         pvs = []
@@ -610,64 +636,84 @@ class GameScreen(QWidget):
     # ------------------------------------------------------------------
     # classification (live, chess.com quick-review style)
     # ------------------------------------------------------------------
+    def _in_book_chain(self, i: int, bk) -> bool:
+        """True when every move before ply i was an opening-book move.
+        Walks through unclassified gaps using the book itself."""
+        j = i
+        while j > 0:
+            if self.verdicts[j - 1] is not None:
+                return self.verdicts[j - 1].label == "book"
+            if not bk.is_book_move(self.session.boards[j - 1],
+                                   self.session.moves[j - 1].uci()):
+                return False
+            j -= 1
+        return True
+
     def _classify_pending(self):
+        """Classify every move whose before/after evals are cached, in order -
+        fast play must not leave gaps until the full review."""
         if not self.session or not self.session.moves:
             return
         if not self.options.get("live_review", True):
             return
-        i = len(self.session.moves) - 1
-        if self.verdicts[i] is not None:
-            return
-        board_before = self.session.boards[i]
-        board_after = self.session.boards[i + 1]
-        before = self.eval_cache.get(board_before.fen())
-        after = self.eval_cache.get(board_after.fen())
-        if before is None or after is None:
-            return
-        move = self.session.moves[i]
-        mover = board_before.turn
-        sign = 1.0 if mover == chess.WHITE else -1.0
-        best_cp_pov = before.cp_white * sign
-        after_cp_pov = after.cp_white * sign
-        mate_before = before.mate_white * sign if before.mate_white is not None else None
-        mate_after = after.mate_white * sign if after.mate_white is not None else None
-
-        # opening book tracking
-        uci = move.uci()
         bk = bookmod.get_book()
-        in_book = False
-        if i == 0 or (self.verdicts[i - 1] and self.verdicts[i - 1].label == "book"):
-            in_book = bk.is_book_move(board_before, uci)
+        last_verdict = last_mover = last_i = None
+        for i in range(len(self.session.moves)):
+            if self.verdicts[i] is not None:
+                continue
+            board_before = self.session.boards[i]
+            board_after = self.session.boards[i + 1]
+            before = self.eval_cache.get(board_before.fen())
+            after = self.eval_cache.get(board_after.fen())
+            if before is None or after is None:
+                continue
+            move = self.session.moves[i]
+            mover = board_before.turn
+            sign = 1.0 if mover == chess.WHITE else -1.0
+            best_cp_pov = before.cp_white * sign
+            after_cp_pov = after.cp_white * sign
+            mate_before = before.mate_white * sign if before.mate_white is not None else None
+            mate_after = after.mate_white * sign if after.mate_white is not None else None
 
-        prev_move = self.session.moves[i - 1] if i > 0 else None
-        prev_ctx = None
-        if i > 0 and self.verdicts[i - 1] is not None:
-            pv = self.verdicts[i - 1]
-            prev_ctx = PrevMoveContext(loss=pv.loss,
-                                       my_win_before=100.0 - pv.win_before)
+            # opening book tracking (the chain may span unclassified gaps)
+            uci = move.uci()
+            in_book = self._in_book_chain(i, bk) and bk.is_book_move(board_before, uci)
 
-        verdict = classify_move(
-            board_before, move, before.best_uci, before.second_cp_pov,
-            best_cp_pov, after_cp_pov,
-            in_book=in_book, prev_move=prev_move, prev_ctx=prev_ctx,
-            rating=self.session.config.player_rating if mover ==
-            self.session.config.player_color else None,
-            mate_before=mate_before, mate_after=mate_after)
-        self.verdicts[i] = verdict
-        self.move_list.set_classification(i, verdict.label, self.session.meta[i].san)
+            prev_move = self.session.moves[i - 1] if i > 0 else None
+            prev_ctx = None
+            if i > 0 and self.verdicts[i - 1] is not None:
+                pv = self.verdicts[i - 1]
+                prev_ctx = PrevMoveContext(loss=pv.loss,
+                                           my_win_before=100.0 - pv.win_before)
+
+            verdict = classify_move(
+                board_before, move, before.best_uci, before.second_cp_pov,
+                best_cp_pov, after_cp_pov,
+                in_book=in_book, prev_move=prev_move, prev_ctx=prev_ctx,
+                rating=self.session.config.player_rating if mover ==
+                self.session.config.player_color else None,
+                mate_before=mate_before, mate_after=mate_after)
+            self.verdicts[i] = verdict
+            self.move_list.set_classification(i, verdict.label,
+                                              self.session.meta[i].san)
+            last_verdict, last_mover, last_i = verdict, mover, i
+
+        if last_verdict is None:
+            return
         if self.view_ply is None:
             self._sync_badge_for_ply(self.session.ply)
 
         # graph data
         self._update_graph()
 
-        # toast (like chess.com's live feedback)
+        # toast for the newest classified move (like chess.com's feedback)
+        verdict = last_verdict
         interesting = verdict.label in ("brilliant", "great", "miss", "mistake",
                                         "blunder", "inaccuracy", "best")
-        if interesting:
-            name = ("You" if mover == self.session.config.player_color
+        if interesting and last_i == len(self.session.moves) - 1:
+            name = ("You" if last_mover == self.session.config.player_color
                     else self.level.name) if self.session.config.player_color is not None \
-                else ("White" if mover == chess.WHITE else "Black")
+                else ("White" if last_mover == chess.WHITE else "Black")
             text = {
                 "brilliant": "Brilliant move!!",
                 "great": "Great move!",

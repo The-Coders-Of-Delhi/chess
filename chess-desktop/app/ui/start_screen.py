@@ -35,10 +35,12 @@ class _Signals(QObject):
 class StartScreen(QWidget):
     start_requested = Signal(object)      # dict with the whole setup
 
-    def __init__(self, engine_path: Optional[str], engine_name: str = "", parent=None):
+    def __init__(self, engine_path: Optional[str], engine_name: str = "",
+                 parent=None, engine_source: str = "api"):
         super().__init__(parent)
         self.engine_path = engine_path
         self.engine_name = engine_name
+        self.engine_source = engine_source if engine_source in ("api", "local") else "api"
         self._signals = _Signals()
         self._signals.pack_done.connect(self._pack_done)
         self._time_idx = 3
@@ -231,6 +233,14 @@ class StartScreen(QWidget):
         engine_card = self._card()
         el = QVBoxLayout(engine_card)
         el.addWidget(self._section("Chess engine"))
+        self.engine_combo = QComboBox()
+        self.engine_combo.addItem(
+            "Cloud Stockfish 19 \u2014 chess-api.com (recommended)", "api")
+        self.engine_combo.addItem("Local Stockfish engine", "local")
+        self.engine_combo.setCurrentIndex(
+            1 if self.engine_source == "local" else 0)
+        self.engine_combo.currentIndexChanged.connect(self._engine_source_changed)
+        el.addWidget(self.engine_combo)
         self.engine_status = QLabel()
         self.engine_status.setWordWrap(True)
         self._update_engine_status()
@@ -337,7 +347,23 @@ class StartScreen(QWidget):
         p.end()
         self.piece_preview.setPixmap(canvas)
 
+    def _engine_source_changed(self, *_):
+        self.engine_source = self.engine_combo.currentData()
+        if hasattr(self, "engine_btn"):
+            self.engine_btn.setEnabled(self.engine_source == "local")
+        self._update_engine_status()
+
     def _update_engine_status(self):
+        if getattr(self, "engine_source", "api") == "api":
+            self.engine_status.setText(
+                "\u2713  Cloud Stockfish 19 via chess-api.com \u2014 deep analysis,\n"
+                "eval bar & strong moves. Falls back to a local engine if offline.")
+            self.engine_status.setStyleSheet("color: #8fce5e;")
+            if hasattr(self, "engine_btn"):
+                self.engine_btn.setEnabled(False)
+            return
+        if hasattr(self, "engine_btn"):
+            self.engine_btn.setEnabled(True)
         if self.engine_path:
             name = self.engine_name or "Stockfish"
             if isinstance(self.engine_path, (list, tuple)):
@@ -366,6 +392,8 @@ class StartScreen(QWidget):
         if path:
             self.engine_path = path
             self.engine_name = "Stockfish"
+            self.engine_combo.setCurrentIndex(1)     # switch to local engine
+            self._engine_source_changed()
             self._update_engine_status()
 
     # -- online theme pack (chess.html's CDN assets) --------------------
@@ -426,6 +454,7 @@ class StartScreen(QWidget):
             "board_theme": self.board_combo.currentData(),
             "piece_set": self.piece_combo.currentData(),
             "engine_path": self.engine_path,
+            "engine_source": getattr(self, "engine_source", "api"),
             "player_rating": self.rating_spin.value(),
             "options": {k: cb.isChecked() for k, cb in self.checks.items()},
         }

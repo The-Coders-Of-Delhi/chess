@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 18 19">
+  <g id="forced">
+    <path class="icon-shadow" opacity="0.3" d="M9,.5a9,9,0,1,0,9,9A9,9,0,0,0,9,.5Z"></path>
+    <path class="icon-background" fill="#8D8A86" d="M9,0a9,9,0,1,0,9,9A9,9,0,0,0,9,0Z"></path>
+    <g class="icon-component" fill="#fff">
+      <rect x="4.6" y="8.3" width="6.9" height="1.5" rx="0.75"></rect>
+      <path d="M9.9,5.6 13.9,8.55 9.9,11.5Z"></path>
+    </g>
+  </g>
+</svg>

@@ -53,26 +53,27 @@ class Level:
     uci_elo: Optional[int] = None
     movetime_ms: int = 800          # engine search budget
     min_delay_ms: int = 1500        # visible "thinking" pause (chess.com-like)
+    api_depth: int = 12             # search depth for chess-api.com (cloud)
 
 
 LEVELS: List[Level] = [
-    Level("beginner", "Beginner", "~400", "Plays casual, often random \u00b7 thinks ~1s",
+    Level("beginner", "Beginner", "~600", "Plays casual, often random \u00b7 thinks ~1s",
           "random", random_chance=0.55, depth=1, temperature=400,
-          movetime_ms=400, min_delay_ms=1100),
-    Level("easy", "Easy", "~800", "Simple tactics, regular mistakes \u00b7 thinks ~1.5s",
+          movetime_ms=400, min_delay_ms=1100, api_depth=6),
+    Level("easy", "Easy", "~1000", "Simple tactics, regular mistakes \u00b7 thinks ~1.5s",
           "noisy", depth=2, temperature=320,
-          movetime_ms=600, min_delay_ms=1400),
-    Level("intermediate", "Intermediate", "~1200", "Club-beginner strength \u00b7 thinks ~1.7s",
+          movetime_ms=600, min_delay_ms=1400, api_depth=8),
+    Level("intermediate", "Intermediate", "~1500", "Club-player strength \u00b7 thinks ~1.7s",
           "noisy", depth=4, temperature=180,
-          movetime_ms=900, min_delay_ms=1700),
-    Level("advanced", "Advanced", "~1600", "Solid club player \u00b7 thinks ~2s",
-          "elo", uci_elo=1600, movetime_ms=1200, min_delay_ms=2000),
-    Level("expert", "Expert", "~2000", "Strong club player \u00b7 thinks ~2.3s",
-          "elo", uci_elo=2000, movetime_ms=1500, min_delay_ms=2300),
-    Level("master", "Master", "~2500", "Master-level play \u00b7 thinks ~2.6s",
-          "elo", uci_elo=2500, movetime_ms=1800, min_delay_ms=2600),
-    Level("max", "Maximum", "3200+", "Full Stockfish strength \u00b7 thinks ~2.8s",
-          "max", movetime_ms=2500, min_delay_ms=2800),
+          movetime_ms=900, min_delay_ms=1700, api_depth=10),
+    Level("advanced", "Advanced", "~2000", "Strong club player \u00b7 thinks ~2s",
+          "elo", uci_elo=2000, movetime_ms=1200, min_delay_ms=2000, api_depth=13),
+    Level("expert", "Expert", "~2400", "Expert strength \u00b7 thinks ~2.3s",
+          "elo", uci_elo=2300, movetime_ms=1500, min_delay_ms=2300, api_depth=15),
+    Level("master", "Master", "~2700", "Near-master play \u00b7 thinks ~2.6s",
+          "elo", uci_elo=2500, movetime_ms=1800, min_delay_ms=2600, api_depth=17),
+    Level("max", "Maximum", "2900+", "Full Stockfish 19 strength \u00b7 thinks ~2.8s",
+          "max", movetime_ms=2500, min_delay_ms=2800, api_depth=18),
 ]
 
 

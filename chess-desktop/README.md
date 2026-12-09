@@ -12,11 +12,14 @@ premoves are ported from [`../chess.html`](../chess.html).
 
 ## Features
 
-* **Play vs Computer** — Stockfish at 7 levels (Beginner ~400 → Maximum 3200+),
-  or **Two Players** pass-and-play. Difficulty is picked with one-click level
+* **Play vs Computer** — **cloud Stockfish 19 via
+  [chess-api.com](https://chess-api.com/)** (default) at 7 levels
+  (Beginner ~600 → Maximum 2900+), or a **local Stockfish** binary, or
+  **Two Players** pass-and-play. Difficulty is picked with one-click level
   chips; each level shows its strength and how long the engine thinks.
   The engine always pauses a natural, Elo-scaled time (≈1–3 s) before moving —
   stronger levels think longer — so games feel like chess.com, never instant.
+  If the network is down the app automatically falls back to a local engine.
 * **Time controls** — 1+0, 3+2, 5+0, 10+0, 15+10, 30+0 or Unlimited, with increments.
 * **Evaluation bar** — animated, chess.com style, mate scores shown as `#N`.
   Walking back and forward through the game always *re-thinks*: the bar, the
@@ -24,11 +27,12 @@ premoves are ported from [`../chess.html`](../chess.html).
   engine) for every position you view.
 * **Engine analysis panel** — live eval + top 3 engine lines.
 * **Move classification** (chess.com Game Review labels), shown live after
-  every move and in the full post-game review:
+  every move and in the full post-game review, using chess.com's own SVG
+  badge icons on the board, in the move list and on the review cards:
   * `!!` Brilliant — best-or-near-best **good piece sacrifice**
   * `!` Great — the only good move in a critical position
-  * `★` Best · `!?` Excellent · Book · Forced · `?!` Inaccuracy
-  * `X` Miss — you failed to capitalize on the opponent's mistake
+  * `★` Best · `✓` Excellent · Book · Forced · `•` Good
+  * `?!` Inaccuracy · `X` Miss — you failed to capitalize on a mistake
   * `?` Mistake · `??` Blunder
 * **On-board analysis display** — while reviewing/browsing, every move shows
   its classification badge on the landing square (red `??`, green `★`, …) and
@@ -50,8 +54,10 @@ premoves are ported from [`../chess.html`](../chess.html).
 
 1. **Install Python 3.10+** from [python.org](https://python.org)
    (tick "Add python.exe to PATH").
-2. **Download Stockfish** from [stockfishchess.org](https://stockfishchess.org/download/)
-   (the Windows x86-64 build). Unzip it anywhere — e.g. next to this folder,
+2. **(Optional) Download Stockfish** from [stockfishchess.org](https://stockfishchess.org/download/)
+   (the Windows x86-64 build) if you want to play offline — with internet the
+   app uses the free [chess-api.com](https://chess-api.com/) cloud Stockfish 19
+   automatically. Unzip it anywhere — e.g. next to this folder,
    or in `chess-desktop/stockfish/`.
 3. Open a terminal in this folder and run:
 

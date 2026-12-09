@@ -88,11 +88,15 @@ class ReviewDialog(QDialog):
                 continue
             color = self._color(label)
             cell = QLabel()
-            sym = LABEL_SYMBOL.get(label, "")
-            sym = sym if len(sym) <= 2 else ""
+            from .moveicons import icon_path
+            icon_html = ""
+            ipath = icon_path(label)
+            if ipath:
+                icon_html = (f"<img src='{ipath}' width='17' height='17'"
+                             f" valign='middle'>&nbsp;")
             cell.setText(
-                f"<span style='color:{color}; font-weight:bold;'>"
-                f"{LABEL_TEXT[label]} {sym}</span><br/>"
+                f"{icon_html}<span style='color:{color}; font-weight:bold;'>"
+                f"{LABEL_TEXT[label]}</span><br/>"
                 f"<span style='color:{TEXT_DIM};'>{white_name}: <b style='color:#e8e6e3'>{nw}</b>"
                 f" &nbsp; {black_name}: <b style='color:#e8e6e3'>{nb}</b></span>")
             grid.addWidget(cell, row_i, col)

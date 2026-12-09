@@ -42,7 +42,7 @@ class MainWindow(QMainWindow):
 
         self.play_service: Optional[EngineService] = None
         self.analysis_service: Optional[EngineService] = None
-        self._service_path: Optional[str] = None
+        self._service_key = None
 
         engine_path = self.config.get("engine_path") or find_engine()
         if not isinstance(engine_path, str):
@@ -52,7 +52,9 @@ class MainWindow(QMainWindow):
             engine_name = "Stockfish"
 
         self.stack = QStackedWidget()
-        self.start_screen = StartScreen(engine_path, engine_name)
+        self.start_screen = StartScreen(
+            engine_path, engine_name,
+            engine_source=self.config.get("engine_source") or "api")
         self.game_screen = GameScreen()
         self.stack.addWidget(self.start_screen)
         self.stack.addWidget(self.game_screen)
@@ -66,18 +68,29 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geo)
 
     # ------------------------------------------------------------------
-    def ensure_services(self, engine_path: Optional[str]) -> bool:
-        if not engine_path:
+    def ensure_services(self, engine_path: Optional[str],
+                        engine_source: str = "local") -> bool:
+        if engine_source != "api" and not engine_path:
             return False
-        if self.play_service is not None and self._service_path == engine_path:
+        key = (engine_source, str(engine_path))
+        if self.play_service is not None and self._service_key == key:
             return True
         self.close_services()
         try:
-            self.play_service = EngineService(engine_path, self, name="play")
-            self.analysis_service = EngineService(engine_path, self, name="analysis")
+            if engine_source == "api":
+                from ..chessapi import RemoteEngineService
+
+                def make(name):
+                    return RemoteEngineService(fallback_path=engine_path,
+                                               parent=self, name=name)
+            else:
+                def make(name):
+                    return EngineService(engine_path, self, name=name)
+            self.play_service = make("play")
+            self.analysis_service = make("analysis")
             self.play_service.start()
             self.analysis_service.start()
-            self._service_path = engine_path
+            self._service_key = key
             self.game_screen.attach_services(self.play_service, self.analysis_service)
             self.analysis_service.status_changed.connect(self._engine_status)
             return True
@@ -95,7 +108,7 @@ class MainWindow(QMainWindow):
                     pass
         self.play_service = None
         self.analysis_service = None
-        self._service_path = None
+        self._service_key = None
 
     def _engine_status(self, msg: str):
         if "ready" in msg:
@@ -106,6 +119,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _start_game(self, config: dict):
         engine_path = config.get("engine_path")
+        engine_source = config.get("engine_source", "api")
         builtin = False
         needs_engine = (config.get("mode") == "ai"
                         or config.get("options", {}).get("analysis")
@@ -120,11 +134,12 @@ class MainWindow(QMainWindow):
                 engine_path = builtin_engine_command()
                 builtin = True
                 self.start_screen.set_engine(None)
-            if not self.ensure_services(engine_path):
+            if not self.ensure_services(engine_path, engine_source):
                 return
         self.config.set("engine_path",
                         engine_path if (not builtin and isinstance(engine_path, str))
                         else "")
+        self.config.set("engine_source", engine_source)
         self.config.set("level_key", config.get("level_key"))
         self.config.set("board_theme", config.get("board_theme"))
         self.config.set("piece_set", config.get("piece_set"))

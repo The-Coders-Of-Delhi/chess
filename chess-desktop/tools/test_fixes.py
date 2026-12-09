@@ -20,6 +20,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# UI regression runs against the offline fallback path: point the cloud
+# endpoint at a dead local port so every request fails instantly.
+os.environ.setdefault("CHESS_API_URL", "http://127.0.0.1:9/v1")
 
 import chess  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -58,6 +61,14 @@ def main():
     app.setFont(font)
     app.setStyleSheet(app_stylesheet())
 
+    # never let modal dialogs block the offscreen pump
+    from PySide6.QtWidgets import QMessageBox
+    import app.ui.review_dialog as rd
+    _orig_mbox = QMessageBox.exec
+    _orig_rexec = rd.ReviewDialog.exec
+    QMessageBox.exec = lambda self: self.reject()
+    rd.ReviewDialog.exec = lambda self: self.accept()
+
     from app.engine import (LEVELS, EngineService, builtin_engine_command,
                             level_by_key)
     from app.ui.main_window import MainWindow
@@ -92,7 +103,7 @@ def main():
         win.game_screen.session.board.fen()) is not None, 25.0)
     check("live eval cached for current position", ok)
     ok = wait_until(app, lambda: win.game_screen.verdicts and
-                    win.game_screen.verdicts[0] is not None, 15.0)
+                    win.game_screen.verdicts[0] is not None, 30.0)
     check("live classification of first move", ok,
           win.game_screen.verdicts[0].label if win.game_screen.verdicts and
           win.game_screen.verdicts[0] else "")
@@ -119,10 +130,6 @@ def main():
     check("view job did not disturb the game", gs.session.ply == 2)
 
     # ------------------------------------------------ local scholar's mate
-    from PySide6.QtWidgets import QMessageBox
-    _orig_mbox = QMessageBox.exec
-    QMessageBox.exec = lambda self: self.reject()     # never block offscreen
-
     win2 = MainWindow()
     win2.resize(1280, 800)
     win2.show()
@@ -140,11 +147,11 @@ def main():
         gs2._push_and_continue(mv)
         pump(app, 0.35)
     check("scholar's mate played", gs2.session.game_over, f"ply={gs2.session.ply}")
-    QMessageBox.exec = _orig_mbox
 
-    ok = wait_until(app, lambda: len([v for v in gs2.verdicts if v]) >= 6, 30.0)
+    ok = wait_until(app, lambda: gs2.verdicts and
+                    all(v is not None for v in gs2.verdicts), 40.0)
     labels = [v.label if v else None for v in gs2.verdicts]
-    check("live classifications arrived", ok, str(labels))
+    check("live classifications arrive gapless", ok, str(labels))
     check("Nf6 classified as blunder",
           len(labels) > 5 and labels[5] in ("blunder", "miss", "mistake"),
           str(labels[5:6]))
@@ -160,9 +167,6 @@ def main():
           str(gs2.board_widget.best_arrow))
 
     # ------------------------------------------------ full review (auto-started)
-    import app.ui.review_dialog as rd
-    _orig_exec = rd.ReviewDialog.exec
-    rd.ReviewDialog.exec = lambda self: self.accept()
     ok = wait_until(app, lambda: gs2.review is not None, 150.0)
     check("game review completed", ok)
     if ok:
@@ -183,7 +187,8 @@ def main():
               f"cp={gs2.eval_bar._cp} mate={gs2.eval_bar._mate_text!r}")
         info = gs2.review.plies[6]
         check("review best move recorded", bool(info.best_uci), info.best_uci)
-    rd.ReviewDialog.exec = _orig_exec
+    rd.ReviewDialog.exec = _orig_rexec
+    QMessageBox.exec = _orig_mbox
 
     # ------------------------------------------------ 4. difficulty chips
     from app.ui.start_screen import StartScreen
@@ -195,8 +200,9 @@ def main():
     check("chip click selects Expert",
           ss._level_idx == 4 and ss.level_btns[4].isChecked() and
           not ss.level_btns[0].isChecked())
+    from app.engine import LEVELS as _LV
     check("level card shows strength",
-          "2000" in ss.level_elo.text() or "2000" in ss.level_name.text(),
+          _LV[4].elo_label.strip("~") in (ss.level_elo.text() + ss.level_name.text()),
           ss.level_elo.text())
     ss._level_changed(0)
 

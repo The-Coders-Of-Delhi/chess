@@ -150,9 +150,12 @@ class MoveList(QTableWidget):
                 self.setItem(r, c, placeholder)
         symbol = LABEL_SYMBOL.get(label, "")
         color = LABEL_COLOR.get(label, "#e8e6e3")
-        text = f"{san}  {symbol}" if symbol else san
         item = self.item(row, col)
-        item.setText(text)
+        item.setText(san)
+        if label:
+            from .moveicons import label_icon
+            item.setIcon(label_icon(label, 18))
+            item.setToolTip(LABEL_TEXT.get(label, label))
         item.setForeground(QColor(color))
         item.setData(Qt.ItemDataRole.UserRole, ply + 1)   # view ply after this move
         self._ply_rows[ply] = (row, col)
@@ -161,11 +164,13 @@ class MoveList(QTableWidget):
         row, col = self._ply_rows.get(ply, (None, None))
         if row is None:
             return
-        symbol = LABEL_SYMBOL.get(label, "")
         color = LABEL_COLOR.get(label, "#e8e6e3")
-        text = f"{san}  {symbol}" if symbol else san
         item = self.item(row, col)
-        item.setText(text)
+        item.setText(san)
+        if label:
+            from .moveicons import label_icon
+            item.setIcon(label_icon(label, 18))
+            item.setToolTip(LABEL_TEXT.get(label, label))
         item.setForeground(QColor(color))
 
     def select_ply(self, view_ply: int):
@@ -270,10 +275,8 @@ class StatusBanner(QFrame):
 
     def show_toast(self, label_key: str, text: str):
         color = LABEL_COLOR.get(label_key, "#e8e6e3")
-        symbol = LABEL_SYMBOL.get(label_key, "")
-        self.icon.setText(symbol if len(symbol) <= 2 else "")
-        self.icon.setStyleSheet(
-            f"font-size: 20px; font-weight: bold; color: {color};")
+        from .moveicons import label_pixmap
+        self.icon.setPixmap(label_pixmap(label_key, 30))
         self.text.setText(text)
         self.text.setStyleSheet(f"color: {color};")
         self.sub.setText(LABEL_TEXT.get(label_key, "").upper())
@@ -282,6 +285,6 @@ class StatusBanner(QFrame):
     def _reset(self):
         self.text.setText(self._default_text)
         self.text.setStyleSheet("color: #e8e6e3;")
-        self.icon.setText("")
+        self.icon.clear()
         self.icon.setStyleSheet("")
         self.sub.setText(self._default_sub)

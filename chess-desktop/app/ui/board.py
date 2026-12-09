@@ -459,38 +459,29 @@ class BoardWidget(QWidget):
         painter.drawPolygon(QPolygonF([tip, left, right]))
 
     def _draw_badge(self, painter: QPainter, sq: str, label: str, ss: float):
-        """Small coloured classification chip on the top-right of a square
-        (chess.com shows the !/?/!! ... badges on the board)."""
-        from ..analysis.classifier import LABEL_COLOR, LABEL_SYMBOL
-        symbol = LABEL_SYMBOL.get(label, "")
-        if not symbol or any(ord(ch) >= 0x1F000 for ch in symbol):
-            # emoji glyphs are unreliable in the board font -> crisp fallback
-            symbol = {"book": "\u25c9", "forced": "\u2192"}.get(label, "")
-        if not symbol:
+        """Chess.com classification badge on the top-right of a square,
+        using the original chess.com SVG icon set."""
+        from .moveicons import label_pixmap
+        size = max(12, int(ss * 0.42))
+        pm = label_pixmap(label, size)
+        if pm.isNull():
             return
-        color = QColor(LABEL_COLOR.get(label, "#888888"))
         r = self._square_rect(sq)
-        rad = ss * 0.235
-        center = QPointF(r.right() - ss * 0.20, r.top() + ss * 0.20)
-
-        # drop shadow + dark ring + coloured fill
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 90))
-        painter.drawEllipse(center + QPointF(0.035 * ss, 0.05 * ss), rad, rad)
-        painter.setBrush(color)
-        painter.setPen(QPen(QColor(0, 0, 0, 160), max(1.0, ss * 0.018)))
-        painter.drawEllipse(center, rad, rad)
-
-        f = QFont(self.font())
-        f.setBold(True)
-        f.setPointSizeF(max(6.5, ss * 0.22 if len(symbol) == 1 else ss * 0.185))
-        painter.setFont(f)
-        painter.setPen(QColor("#1c1a17") if label in
-                       ("best", "excellent", "good", "inaccuracy", "book")
-                       else QColor("#ffffff"))
-        painter.drawText(QRectF(center.x() - rad, center.y() - rad,
-                                rad * 2, rad * 2),
-                         Qt.AlignmentFlag.AlignCenter, symbol)
+        x = r.right() - size * 0.82
+        y = r.top() - size * 0.18
+        # soft drop shadow
+        shadow = QPixmap(pm.size())
+        shadow.fill(Qt.GlobalColor.transparent)
+        sp = QPainter(shadow)
+        sp.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        sp.setPen(Qt.PenStyle.NoPen)
+        sp.setBrush(QColor(0, 0, 0, 110))
+        sp.drawEllipse(shadow.rect().adjusted(2, 3, -2, -3))
+        sp.end()
+        painter.setOpacity(0.5)
+        painter.drawPixmap(int(x), int(y), shadow)
+        painter.setOpacity(1.0)
+        painter.drawPixmap(int(x), int(y), pm)
 
     # ------------------------------------------------------------------
     # interaction
