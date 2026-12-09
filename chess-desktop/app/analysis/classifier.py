@@ -85,8 +85,8 @@ LABEL_SYMBOL = {
     BRILLIANT: "!!",
     GREAT: "!",
     BEST: "\u2605",          # star
-    EXCELLENT: "!?",
-    GOOD: "",
+    EXCELLENT: "\u2713",     # check
+    GOOD: "\u2022",          # dot
     INACCURACY: "?!",
     MISTAKE: "?",
     MISS: "X",

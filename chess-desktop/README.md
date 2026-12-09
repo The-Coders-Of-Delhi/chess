@@ -13,9 +13,15 @@ premoves are ported from [`../chess.html`](../chess.html).
 ## Features
 
 * **Play vs Computer** — Stockfish at 7 levels (Beginner ~400 → Maximum 3200+),
-  or **Two Players** pass-and-play.
+  or **Two Players** pass-and-play. Difficulty is picked with one-click level
+  chips; each level shows its strength and how long the engine thinks.
+  The engine always pauses a natural, Elo-scaled time (≈1–3 s) before moving —
+  stronger levels think longer — so games feel like chess.com, never instant.
 * **Time controls** — 1+0, 3+2, 5+0, 10+0, 15+10, 30+0 or Unlimited, with increments.
 * **Evaluation bar** — animated, chess.com style, mate scores shown as `#N`.
+  Walking back and forward through the game always *re-thinks*: the bar, the
+  analysis panel and the arrows are recomputed (or freshly analysed by the
+  engine) for every position you view.
 * **Engine analysis panel** — live eval + top 3 engine lines.
 * **Move classification** (chess.com Game Review labels), shown live after
   every move and in the full post-game review:
@@ -24,6 +30,9 @@ premoves are ported from [`../chess.html`](../chess.html).
   * `★` Best · `!?` Excellent · Book · Forced · `?!` Inaccuracy
   * `X` Miss — you failed to capitalize on the opponent's mistake
   * `?` Mistake · `??` Blunder
+* **On-board analysis display** — while reviewing/browsing, every move shows
+  its classification badge on the landing square (red `??`, green `★`, …) and
+  the position shows a best-move arrow plus the runner-up line, chess.com style.
 * **Accuracy %** per player (win-probability model, see below) + eval graph.
 * **Themes** — 9 generated boards (wood, walnut, stone, marble, blue, green,
   ice, midnight, rose) and 5 piece sets (Classic, Tournament, Alpha, Fresca,

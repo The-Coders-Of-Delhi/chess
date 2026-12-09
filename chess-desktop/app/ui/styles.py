@@ -121,6 +121,20 @@ def app_stylesheet() -> str:
     }}
     QCheckBox::indicator:checked {{ background: {ACCENT}; }}
     QCheckBox::indicator:unchecked {{ background: #55514c; }}
+    QPushButton[levelChip="true"] {{
+        padding: 7px 13px;
+        border-radius: 9px;
+        background: #46423d;
+        border: 1px solid {BORDER};
+        font-size: 12px;
+    }}
+    QPushButton[levelChip="true"]:hover {{ background: #55504a; border-color: {ACCENT}; }}
+    QPushButton[levelChip="true"]:checked {{
+        background: {ACCENT};
+        color: #1d2413;
+        border-color: {ACCENT};
+        font-weight: bold;
+    }}
     QSlider::groove:horizontal {{
         height: 8px; border-radius: 4px; background: #55514c;
     }}

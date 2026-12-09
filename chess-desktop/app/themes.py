@@ -11,9 +11,13 @@ Green Marble, Blue, Walnut boards and the c527p / ejgfv / neo / bases /
 tournament piece sets) into assets/online/ when internet is available.
 """
 import os
+import shutil
+import subprocess
+import sys
+import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import chess
 
@@ -82,7 +86,19 @@ ONLINE_PIECES = [
 BOARD_URL = "https://assets-themes.chess.com/image/{code}/200.png"
 PIECE_URL = "https://assets-themes.chess.com/image/{code}/150/{name}.png"
 
-DOWNLOAD_USER_AGENT = "Mozilla/5.0 (ChessDesktop theme loader)"
+# Browser-like request headers: assets-themes.chess.com sits behind a CDN that
+# rejects plain urllib clients. Look exactly like Chrome loading chess.com.
+DOWNLOAD_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+DOWNLOAD_HEADERS = {
+    "User-Agent": DOWNLOAD_USER_AGENT,
+    "Accept": "image/avif,image/webp,image/png,image/*,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.chess.com/",
+    "Connection": "close",
+}
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def _online_board_path(code: str) -> str:
@@ -141,46 +157,97 @@ class ThemeRegistry:
         return True
 
 
-def download_online_pack(progress=None) -> bool:
-    """Download the chess.com theme pack used by chess.html (best effort).
+def _curl_exe() -> Optional[str]:
+    if sys.platform == "win32":
+        for cand in ("curl.exe", "curl"):
+            path = shutil.which(cand)
+            if path:
+                return path
+        return None
+    return shutil.which("curl")
 
-    Returns True when everything is cached. Safe to call from a thread.
+
+def _http_get(url: str, timeout: float = 20.0) -> Tuple[Optional[bytes], str]:
+    """GET `url` as bytes. Tries urllib with browser headers first; on any
+    failure falls back to the system curl (always present on Win10+).
+    Returns (data, error_reason) - exactly one of the two is set."""
+    first_err = ""
+    try:
+        req = urllib.request.Request(url, headers=DOWNLOAD_HEADERS)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+        return data, ""
+    except Exception as exc:                      # noqa: BLE001
+        first_err = f"{type(exc).__name__}: {exc}"
+    curl = _curl_exe()
+    if curl:
+        try:
+            args = [curl, "-sSL", "--max-time", str(int(timeout)), "--compressed"]
+            for k, v in DOWNLOAD_HEADERS.items():
+                args += ["-H", f"{k}: {v}"]
+            args.append(url)
+            proc = subprocess.run(args, capture_output=True, timeout=timeout + 5)
+            if proc.returncode == 0 and proc.stdout:
+                return proc.stdout, ""
+            tail = proc.stderr.decode(errors="replace").strip()[:120]
+            first_err += f" | curl exit {proc.returncode}: {tail or 'no data'}"
+        except Exception as exc:                  # noqa: BLE001
+            first_err += f" | curl: {type(exc).__name__}: {exc}"
+    else:
+        first_err += " | curl not found on this system"
+    return None, first_err
+
+
+def download_online_pack(progress=None) -> Tuple[bool, str]:
+    """Download the chess.com theme pack used by chess.html.
+
+    Returns (ok, error_detail). error_detail is '' when ok, otherwise the
+    first real failure cause. Safe to call from a thread.
     """
     os.makedirs(os.path.join(ONLINE_DIR, "boards"), exist_ok=True)
     total = len(ONLINE_BOARDS) + len(ONLINE_PIECES) * 12
     done = 0
     ok = True
+    first_err = ""
 
     def fetch(url: str, dest: str) -> bool:
-        nonlocal done
+        nonlocal done, ok, first_err
         if os.path.isfile(dest):
             done += 1
             return True
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": DOWNLOAD_USER_AGENT})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = resp.read()
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest, "wb") as f:
-                f.write(data)
-            done += 1
-            if progress:
-                progress(done, total)
-            return True
-        except Exception:
-            return False
+        last_err = "no response"
+        for attempt in (1, 2):
+            data, err = _http_get(url)
+            if data and data[:8] == PNG_MAGIC:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as f:
+                    f.write(data)
+                done += 1
+                if progress:
+                    progress(done, total)
+                time.sleep(0.15)          # gentle pacing for the CDN
+                return True
+            if data and not data.startswith(PNG_MAGIC):
+                head = data[:24].decode(errors="replace")
+                last_err = f"server returned non-PNG data ('{head}')"
+            elif err:
+                last_err = err
+            if attempt == 1:
+                time.sleep(0.4)
+        ok = False
+        if not first_err:
+            first_err = f"{url.rsplit('/', 1)[-1]}: {last_err}"
+        return False
 
     for code, *_ in ONLINE_BOARDS:
-        if not fetch(BOARD_URL.format(code=code), _online_board_path(code)):
-            ok = False
+        fetch(BOARD_URL.format(code=code), _online_board_path(code))
     for code, _ in ONLINE_PIECES:
         d = _online_piece_dir(code)
         for lower, upper in PIECE_FILES.items():
             for color in ("w", "b"):
                 url = PIECE_URL.format(code=code, name=f"{color}{lower}")
-                if not fetch(url, os.path.join(d, f"{color}{upper}.png")):
-                    ok = False
-    return ok
+                fetch(url, os.path.join(d, f"{color}{upper}.png"))
+    return ok, first_err
 
 
 # singleton

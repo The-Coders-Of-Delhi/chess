@@ -41,6 +41,7 @@ class PlyInfo:
     best_uci: str = ""
     best_pv: str = ""
     second_cp_pov: Optional[float] = None
+    second_uci: str = ""
     verdict: Optional[MoveVerdict] = None
     in_book: bool = False
 
@@ -114,8 +115,10 @@ def review_game(
         best_pv = pos_lines[0].pv_san if pos_lines else ""
         best_cp_pov = _pov(result.evals_white[i], mover)
         second_cp_pov = None
+        second_uci = ""
         if len(pos_lines) > 1:
             second_cp_pov = _pov(pos_lines[1].cp_white, mover)
+            second_uci = pos_lines[1].uci
 
         after_cp_pov = _pov(result.evals_white[i + 1], mover)
 
@@ -145,7 +148,8 @@ def review_game(
             cp_white=result.evals_white[i],
             mate_white=result.mates_white[i],
             best_uci=best_uci, best_pv=best_pv,
-            second_cp_pov=second_cp_pov, verdict=verdict,
+            second_cp_pov=second_cp_pov, second_uci=second_uci,
+            verdict=verdict,
             in_book=in_book,
         ))
 

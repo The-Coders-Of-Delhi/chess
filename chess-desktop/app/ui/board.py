@@ -64,7 +64,9 @@ class BoardWidget(QWidget):
         self.marks: set = set()
         self.arrows: List[Tuple[str, str]] = []
         self.best_arrow: Optional[Tuple[str, str]] = None
+        self.secondary_arrow: Optional[Tuple[str, str]] = None
         self.highlight_squares: Dict[str, str] = {}    # sq -> color hex
+        self.move_badge: Optional[Tuple[str, str]] = None   # (sq, label_key)
 
         # interaction ----------------------------------------------------
         self.interactive = True                      # False while browsing history
@@ -122,7 +124,9 @@ class BoardWidget(QWidget):
         self.marks = set()
         self.arrows = []
         self.best_arrow = None
+        self.secondary_arrow = None
         self.highlight_squares = {}
+        self.move_badge = None
         self.update()
 
     def select_square(self, sq: Optional[str], legal: Optional[Dict[str, bool]] = None):
@@ -370,15 +374,22 @@ class BoardWidget(QWidget):
                                     int(self._drag_pos.y() - size / 2)), pm)
                 p.setOpacity(1.0)
 
-        # arrows ------------------------------------------------------
+        # suggestion arrows (chess.com style) -------------------------
+        if self.secondary_arrow:
+            self._draw_arrow(p, self.secondary_arrow[0], self.secondary_arrow[1],
+                             QColor(76, 130, 200, 130), ss)
         if self.best_arrow:
             self._draw_arrow(p, self.best_arrow[0], self.best_arrow[1],
-                             QColor(83, 160, 230, 190), ss)
+                             QColor(106, 168, 79, 230), ss)   # best-move green
         for frm, to in self.arrows:
             self._draw_arrow(p, frm, to, COLOR_ARROW, ss)
         if self._arrow_start and self._arrow_preview:
             self._draw_arrow(p, self._arrow_start, self._arrow_preview,
                              COLOR_ARROW_PREVIEW, ss)
+
+        # classification badge on the move's destination square -------
+        if self.move_badge:
+            self._draw_badge(p, self.move_badge[0], self.move_badge[1], ss)
 
         # coordinates -------------------------------------------------
         if self.show_coordinates:
@@ -417,41 +428,69 @@ class BoardWidget(QWidget):
 
     def _draw_arrow(self, painter: QPainter, frm: str, to: str, color: QColor,
                     ss: float):
+        """Chess.com-style rounded arrow with a solid triangular head."""
         if frm == to:
             return
-        r0 = self._square_rect(frm)
-        r1 = self._square_rect(to)
-        p0 = r0.center()
-        p1 = r1.center()
-        dx = p1.x() - p0.x()
-        dy = p1.y() - p0.y()
+        p0 = self._square_rect(frm).center()
+        p2 = self._square_rect(to).center()
+        dx = p2.x() - p0.x()
+        dy = p2.y() - p0.y()
         dist = max(1.0, (dx * dx + dy * dy) ** 0.5)
         ux, uy = dx / dist, dy / dist
-        # start slightly inside the origin square, stop before the tip
-        shrink0 = ss * 0.18
-        shrink1 = ss * 0.36
-        p0 = QPointF(p0.x() + ux * shrink0, p0.y() + uy * shrink0)
-        p1 = QPointF(p1.x() - ux * shrink1, p1.y() - uy * shrink1)
+        px, py = -uy, ux                      # perpendicular
 
-        width = ss * 0.16
-        painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine,
+        tip = QPointF(p2.x() - ux * ss * 0.03, p2.y() - uy * ss * 0.03)
+        head_len = ss * 0.36
+        head_w = ss * 0.32
+        base = QPointF(tip.x() - ux * head_len, tip.y() - uy * head_len)
+        start = QPointF(p0.x() + ux * ss * 0.12, p0.y() + uy * ss * 0.12)
+
+        # shaft (stops exactly at the head base, round caps)
+        painter.setPen(QPen(color, ss * 0.175, Qt.PenStyle.SolidLine,
                             Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawLine(p0, p1)
+        painter.drawLine(start, base)
 
-        # arrow head
-        head_len = ss * 0.30
-        head_w = ss * 0.24
-        base = QPointF(p1.x() + ux * head_len * 0.35, p1.y() + uy * head_len * 0.35)
-        left = QPointF(base.x() - uy * head_w / 2 - ux * head_len * 0.35,
-                       base.y() + ux * head_w / 2 - uy * head_len * 0.35)
-        right = QPointF(base.x() + uy * head_w / 2 - ux * head_len * 0.35,
-                        base.y() - ux * head_w / 2 - uy * head_len * 0.35)
-        tip = QPointF(p1.x() + ux * head_len * 0.35, p1.y() + uy * head_len * 0.35)
-        poly = QPolygonF([tip, left, right])
+        # head
+        left = QPointF(base.x() + px * head_w / 2, base.y() + py * head_w / 2)
+        right = QPointF(base.x() - px * head_w / 2, base.y() - py * head_w / 2)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(color))
-        painter.drawPolygon(poly)
+        painter.drawPolygon(QPolygonF([tip, left, right]))
+
+    def _draw_badge(self, painter: QPainter, sq: str, label: str, ss: float):
+        """Small coloured classification chip on the top-right of a square
+        (chess.com shows the !/?/!! ... badges on the board)."""
+        from ..analysis.classifier import LABEL_COLOR, LABEL_SYMBOL
+        symbol = LABEL_SYMBOL.get(label, "")
+        if not symbol or any(ord(ch) >= 0x1F000 for ch in symbol):
+            # emoji glyphs are unreliable in the board font -> crisp fallback
+            symbol = {"book": "\u25c9", "forced": "\u2192"}.get(label, "")
+        if not symbol:
+            return
+        color = QColor(LABEL_COLOR.get(label, "#888888"))
+        r = self._square_rect(sq)
+        rad = ss * 0.235
+        center = QPointF(r.right() - ss * 0.20, r.top() + ss * 0.20)
+
+        # drop shadow + dark ring + coloured fill
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 90))
+        painter.drawEllipse(center + QPointF(0.035 * ss, 0.05 * ss), rad, rad)
+        painter.setBrush(color)
+        painter.setPen(QPen(QColor(0, 0, 0, 160), max(1.0, ss * 0.018)))
+        painter.drawEllipse(center, rad, rad)
+
+        f = QFont(self.font())
+        f.setBold(True)
+        f.setPointSizeF(max(6.5, ss * 0.22 if len(symbol) == 1 else ss * 0.185))
+        painter.setFont(f)
+        painter.setPen(QColor("#1c1a17") if label in
+                       ("best", "excellent", "good", "inaccuracy", "book")
+                       else QColor("#ffffff"))
+        painter.drawText(QRectF(center.x() - rad, center.y() - rad,
+                                rad * 2, rad * 2),
+                         Qt.AlignmentFlag.AlignCenter, symbol)
 
     # ------------------------------------------------------------------
     # interaction

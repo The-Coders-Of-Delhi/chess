@@ -1,8 +1,11 @@
 """
 The game screen: board, clocks, move list, live analysis, classification
-toasts, premoves (from chess.html), review navigation and game review.
+toasts & on-board badges, premoves (from chess.html), review navigation and
+game review.
 """
 import os
+import re
+import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -34,6 +37,7 @@ class LiveEval:
     best_uci: str
     best_pv: str
     second_cp_pov: Optional[float]
+    second_uci: str = ""
 
 
 class _ReviewSignals(QObject):
@@ -56,6 +60,7 @@ class GameScreen(QWidget):
         self.eval_cache: Dict[str, LiveEval] = {}
         self.review: Optional[ReviewResult] = None
         self.review_depth = 16
+        self._play_sent_at: Dict[int, float] = {}
         self._review_signals = _ReviewSignals()
         self._review_signals.progress.connect(self._review_progress)
         self._pending_review = False
@@ -369,6 +374,7 @@ class GameScreen(QWidget):
             chess.square_name(move.from_square), chess.square_name(move.to_square))
         self.board_widget.selected = None
         self.board_widget.legal_targets = {}
+        self.board_widget.move_badge = None
         self.board_widget.check_square = (
             chess.square_name(session.board.king(session.board.turn))
             if session.board.is_check() else None)
@@ -431,19 +437,18 @@ class GameScreen(QWidget):
     # ------------------------------------------------------------------
     def _think_ms(self) -> Optional[int]:
         if self.session is None:
-            return 800
-        base = self.session.config.base_time_ms
-        if base is None:
             return self.level.movetime_ms
+        base = self.level.movetime_ms
         remaining = self.session.remaining_ms(self.session.board.turn)
-        if remaining is None:
-            return self.level.movetime_ms
-        return int(max(250, min(self.level.movetime_ms, remaining / 30.0)))
+        if self.session.config.base_time_ms is not None and remaining is not None:
+            base = min(base, max(300, int(remaining / 20.0)))
+        return int(base)
 
     def _request_engine_move(self):
         if not self.play_service or not self.session:
             return
         self._ai_thinking = True
+        self._play_sent_at[self.gen] = time.monotonic()
         self.play_service.submit_play(f"play:{self.gen}", self.session.board,
                                       self.level, self._think_ms())
 
@@ -459,9 +464,20 @@ class GameScreen(QWidget):
             depth=12, movetime=0.35)
 
     def _on_job(self, result):
+        parts = result.tag.split(":")
+        kind = parts[0]
+        if kind == "view":
+            # analysis of a browsed history position
+            try:
+                ply, gen = int(parts[1]), int(parts[2])
+            except (ValueError, IndexError):
+                return
+            if gen != self.gen or self.view_ply != ply or result.error or not result.payload:
+                return
+            self._on_view_analysis(result.payload)
+            return
         if not result.tag.endswith(f":{self.gen}"):
             return
-        kind = result.tag.split(":")[0]
         if result.error:
             if kind == "play":
                 self._ai_thinking = False
@@ -475,11 +491,7 @@ class GameScreen(QWidget):
                 self.status_banner.set_status("Game Review failed", result.error[:80])
             return
         if kind == "play":
-            self._ai_thinking = False
-            move = result.payload
-            if (self.session and not self.session.game_over
-                    and self.view_ply is None and move in self.session.board.legal_moves):
-                self._push_and_continue(move)
+            self._on_engine_move_ready(result.payload)
         elif kind == "live":
             self._on_live_analysis(result.payload)
         elif kind == "hint":
@@ -494,41 +506,106 @@ class GameScreen(QWidget):
         elif kind == "review":
             self._on_review_done(result.payload)
 
+    # -- engine move with a natural "thinking" pause ---------------------
+    def _min_delay_ms(self) -> float:
+        delay = float(self.level.min_delay_ms)
+        if self.session and self.session.config.base_time_ms is not None:
+            rem = self.session.remaining_ms(self.session.board.turn) or 0
+            delay = min(delay, max(350.0, rem / 25.0))
+        return delay
+
+    def _on_engine_move_ready(self, move):
+        self._ai_thinking = False
+        if (not self.session or self.session.game_over
+                or move not in self.session.board.legal_moves):
+            return
+        sent = self._play_sent_at.get(self.gen)
+        elapsed = (time.monotonic() - sent) * 1000.0 if sent else 99999.0
+        delay = self._min_delay_ms() - elapsed
+        gen = self.gen
+        if delay > 60:
+            self.status_banner.set_status(f"{self.level.name} is thinking\u2026")
+            QTimer.singleShot(int(delay), lambda: self._apply_engine_move(move, gen))
+        else:
+            self._apply_engine_move(move, gen)
+
+    def _apply_engine_move(self, move, gen):
+        if gen != self.gen or not self.session or self.session.game_over:
+            return
+        if move not in self.session.board.legal_moves:
+            return
+        if self.view_ply is not None:
+            self.goto_ply(None)        # snap back to the live edge
+        self._push_and_continue(move)
+
+    # -- evaluation display ---------------------------------------------
+    def _cache_live_eval(self, board: chess.Board, lines) -> LiveEval:
+        top = lines[0]
+        sign = 1.0 if board.turn == chess.WHITE else -1.0
+        second_pov = None
+        second_uci = ""
+        if len(lines) > 1:
+            second_pov = lines[1].cp_white * sign
+            second_uci = lines[1].uci
+        ev = LiveEval(cp_white=top.cp_white, mate_white=top.mate_white,
+                      best_uci=top.uci, best_pv=top.pv_san,
+                      second_cp_pov=second_pov, second_uci=second_uci)
+        self.eval_cache[board.fen()] = ev
+        return ev
+
+    def _set_bar(self, cp_white: float, mate_white: Optional[int]):
+        mate_text = ""
+        if mate_white is not None:
+            mate_text = f"#{abs(mate_white) if mate_white > 0 else -abs(mate_white)}"
+        self.eval_bar.set_eval(cp_white, mate_text)
+
+    def _set_panel(self, board: chess.Board, cp_white: float,
+                   mate_white: Optional[int], pv_texts, depth_text: str):
+        if not self.options.get("analysis", True):
+            return
+        sign = 1.0 if board.turn == chess.WHITE else -1.0
+        pov = cp_white * sign
+        if mate_white is not None:
+            label = f"#{abs(mate_white)}"
+        else:
+            label = f"{pov / 100.0:+.1f}"
+        self.analysis_panel.set_eval_text(label, mate=mate_white is not None)
+        self.analysis_panel.set_lines(pv_texts, depth_text)
+
+    @staticmethod
+    def _clean_pv(san: str) -> str:
+        return re.sub(r"^\d+\.(\.\.)?\s*", "", san)
+
     def _on_live_analysis(self, lines):
         if not self.session or not lines:
             return
         board = self.session.board
-        fen = board.fen()
+        self._cache_live_eval(board, lines)
         top = lines[0]
-        second_pov = None
-        if len(lines) > 1:
-            sign = 1.0 if board.turn == chess.WHITE else -1.0
-            second_pov = lines[1].cp_white * sign
-        self.eval_cache[fen] = LiveEval(
-            cp_white=top.cp_white, mate_white=top.mate_white,
-            best_uci=top.uci, best_pv=top.pv_san, second_cp_pov=second_pov)
-
-        # eval bar
-        mate_text = ""
-        if top.mate_white is not None and abs(top.mate_white) <= 20:
-            mate_text = f"#{abs(top.mate_white) if top.mate_white > 0 else -abs(top.mate_white)}"
-        self.eval_bar.set_eval(top.cp_white, mate_text)
-
-        # analysis panel
-        if self.options.get("analysis", True):
-            import re
-            sign = 1.0 if board.turn == chess.WHITE else -1.0
-            pov = top.cp_white * sign
-            label = f"#{abs(top.mate_white)}" if top.mate_white else f"{pov / 100.0:+.1f}"
-            self.analysis_panel.set_eval_text(label, mate=top.mate_white is not None)
-            pvs = []
-            for i, l in enumerate(lines[:3]):
-                if l.pv_san:
-                    clean = re.sub(r"^\d+\.(\.\.)?\s*", "", l.pv_san)
-                    pvs.append(f"{i + 1}) {clean}")
-            self.analysis_panel.set_lines(pvs, "Depth 12 \u00b7 instant")
-
+        self._set_bar(top.cp_white, top.mate_white)
+        pvs = []
+        for i, l in enumerate(lines[:3]):
+            if l.pv_san:
+                pvs.append(f"{i + 1}) {self._clean_pv(l.pv_san)}")
+        self._set_panel(board, top.cp_white, top.mate_white, pvs,
+                        "Depth 12 \u00b7 live")
         self._classify_pending()
+
+    def _on_view_analysis(self, lines):
+        """Engine reply for a history position we navigated to."""
+        if not self.session or self.view_ply is None or not lines:
+            return
+        board = self.session.board_at(self.view_ply)
+        self._cache_live_eval(board, lines)
+        top = lines[0]
+        self._set_bar(top.cp_white, top.mate_white)
+        pvs = []
+        for i, l in enumerate(lines[:3]):
+            if l.pv_san:
+                pvs.append(f"{i + 1}) {self._clean_pv(l.pv_san)}")
+        self._set_panel(board, top.cp_white, top.mate_white, pvs,
+                        f"Position {self.view_ply} \u00b7 analysed")
+        self._sync_arrows(self.view_ply)
 
     # ------------------------------------------------------------------
     # classification (live, chess.com quick-review style)
@@ -578,6 +655,8 @@ class GameScreen(QWidget):
             mate_before=mate_before, mate_after=mate_after)
         self.verdicts[i] = verdict
         self.move_list.set_classification(i, verdict.label, self.session.meta[i].san)
+        if self.view_ply is None:
+            self._sync_badge_for_ply(self.session.ply)
 
         # graph data
         self._update_graph()
@@ -694,8 +773,11 @@ class GameScreen(QWidget):
                     chess.square_name(self.session.board.king(self.session.board.turn))
                     if self.session.board.is_check() else None)
             self.board_widget.best_arrow = None
+            self.board_widget.secondary_arrow = None
             self.board_widget.highlight_squares = {}
             self.move_list.select_ply(self.session.ply)
+            self._sync_eval_display(self.session.ply)
+            self._sync_badge_for_ply(self.session.ply)
             self.status_banner.set_status(
                 "Game over" if self.session.game_over
                 else ("Your turn" if self._is_human_turn() else
@@ -718,23 +800,106 @@ class GameScreen(QWidget):
         self.board_widget.check_square = (
             chess.square_name(board.king(board.turn)) if board.is_check() else None)
 
-        # best-move arrow for mistakes (review) or live hints
-        self.board_widget.best_arrow = None
-        self.board_widget.highlight_squares = {}
+        # chess.com-style analysis display: badge + suggestion arrows + eval
+        self._sync_badge_for_ply(ply)
+        self._sync_eval_display(ply)
+        self._sync_arrows(ply)
+
         if self.review and 0 < ply <= len(self.review.plies):
             info = self.review.plies[ply - 1]
-            if info.verdict and info.verdict.label in (
-                    "blunder", "mistake", "miss", "inaccuracy") and info.best_uci:
-                m = chess.Move.from_uci(info.best_uci)
-                self.board_widget.best_arrow = (
-                    chess.square_name(m.from_square), chess.square_name(m.to_square))
-                self.board_widget.highlight_squares[chess.square_name(m.to_square)] = "#e0423c"
             vtxt = info.verdict.text if info.verdict else ""
             self.status_banner.set_status(
-                f"Move {ply}: {info.san} \u2014 {vtxt}", info.verdict.note if info.verdict else "")
+                f"Move {ply}: {info.san} \u2014 {vtxt}",
+                info.verdict.note if info.verdict else "")
         else:
-            self.status_banner.set_status(f"Viewing move {ply}/{self.session.ply}")
+            self.status_banner.set_status(f"Viewing move {ply}/{self.session.ply}",
+                                          "Analysing position\u2026")
         self.move_list.select_ply(ply)
+        self.board_widget.update()
+
+    # -- helpers for history navigation / analysis display ---------------
+    def _sync_eval_display(self, ply: int):
+        """Update the eval bar + analysis panel for position `ply`;
+        ask the engine to rethink when we have no data for it."""
+        board = self.session.board_at(ply)
+        fen = board.fen()
+        ev = self.eval_cache.get(fen)
+        if self.review is not None and ply < len(self.review.evals_white):
+            cp = self.review.evals_white[ply]
+            mate = (self.review.mates_white[ply]
+                    if ply < len(self.review.mates_white) else None)
+            self._set_bar(cp, mate)
+            best_pv = ""
+            if 0 <= ply < len(self.review.plies):
+                best_pv = self.review.plies[ply].best_pv or ""
+            pvs = [f"1) {self._clean_pv(best_pv)}"] if best_pv else []
+            self._set_panel(board, cp, mate, pvs,
+                            f"Position {ply} \u00b7 game review")
+            return
+        if ev is not None:
+            self._set_bar(ev.cp_white, ev.mate_white)
+            pvs = []
+            if ev.best_pv:
+                pvs.append(f"1) {self._clean_pv(ev.best_pv)}")
+            self._set_panel(board, ev.cp_white, ev.mate_white, pvs,
+                            f"Position {ply} \u00b7 engine line")
+            return
+        # no data yet -> re-analyse this position
+        self.analysis_panel.set_eval_text("--")
+        self.analysis_panel.set_lines([], f"Position {ply} \u00b7 analysing\u2026")
+        if self.analysis_service is not None:
+            self.analysis_service.submit_analyse(
+                f"view:{ply}:{self.gen}", board, multipv=3, depth=12, movetime=0.5)
+
+    def _sync_arrows(self, ply: int):
+        """Suggestion arrows for the viewed position (best + second best)."""
+        self.board_widget.best_arrow = None
+        self.board_widget.secondary_arrow = None
+        self.board_widget.highlight_squares = {}
+        best_uci = second_uci = ""
+        if self.review is not None and 0 <= ply < len(self.review.plies):
+            info = self.review.plies[ply]
+            best_uci = info.best_uci or ""
+            second_uci = getattr(info, "second_uci", "") or ""
+        else:
+            ev = self.eval_cache.get(self.session.board_at(ply).fen())
+            if ev:
+                best_uci = ev.best_uci or ""
+                second_uci = ev.second_uci or ""
+
+        def arrow(uci):
+            try:
+                m = chess.Move.from_uci(uci)
+                return (chess.square_name(m.from_square),
+                        chess.square_name(m.to_square))
+            except ValueError:
+                return None
+
+        if second_uci:
+            self.board_widget.secondary_arrow = arrow(second_uci)
+        if best_uci:
+            self.board_widget.best_arrow = arrow(best_uci)
+            try:
+                m = chess.Move.from_uci(best_uci)
+                self.board_widget.highlight_squares[
+                    chess.square_name(m.to_square)] = "#6aa84f"
+            except ValueError:
+                pass
+
+    def _sync_badge_for_ply(self, ply: int):
+        """Chess.com-style classification badge on the move's landing square."""
+        label = None
+        if 0 < ply <= len(self.session.moves):
+            if (self.review is not None and ply - 1 < len(self.review.plies)
+                    and self.review.plies[ply - 1].verdict):
+                label = self.review.plies[ply - 1].verdict.label
+            elif ply - 1 < len(self.verdicts) and self.verdicts[ply - 1]:
+                label = self.verdicts[ply - 1].label
+        if label:
+            mv = self.session.moves[ply - 1]
+            self.board_widget.move_badge = (chess.square_name(mv.to_square), label)
+        else:
+            self.board_widget.move_badge = None
         self.board_widget.update()
 
     # ------------------------------------------------------------------

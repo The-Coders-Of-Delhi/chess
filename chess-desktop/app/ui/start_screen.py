@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSizePolicy, QSlider, QVBoxLayout, QWidget)
+                               QSizePolicy, QVBoxLayout, QWidget)
 
 from ..engine import LEVELS, Level
 from ..themes import get_registry
@@ -115,16 +115,22 @@ class StartScreen(QWidget):
         side_row.addStretch(1)
         al.addLayout(side_row)
 
-        al.addWidget(self._section("Difficulty"))
-        diff_row = QHBoxLayout()
-        self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(0, len(LEVELS) - 1)
-        self.slider.setValue(self._level_idx)
-        self.slider.valueChanged.connect(self._level_changed)
-        diff_row.addWidget(self.slider, 1)
+        al.addWidget(self._section("Difficulty \u2014 click a level"))
+        chip_row = QHBoxLayout()
+        chip_row.setSpacing(6)
+        self.level_btns = []
+        for i, lv in enumerate(LEVELS):
+            chip = QPushButton(lv.name)
+            chip.setCheckable(True)
+            chip.setProperty("levelChip", True)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _=False, idx=i: self._level_changed(idx))
+            chip_row.addWidget(chip)
+            self.level_btns.append(chip)
+        chip_row.addStretch(1)
+        al.addLayout(chip_row)
         self.level_card = QFrame()
         self.level_card.setObjectName("cardAlt")
-        self.level_card.setFixedWidth(300)
         self.level_lay = QVBoxLayout(self.level_card)
         self.level_lay.setContentsMargins(14, 8, 14, 8)
         self.level_name = QLabel()
@@ -138,8 +144,8 @@ class StartScreen(QWidget):
         self.level_lay.addWidget(self.level_name)
         self.level_lay.addWidget(self.level_elo)
         self.level_lay.addWidget(self.level_desc)
-        diff_row.addWidget(self.level_card)
-        al.addLayout(diff_row)
+        al.addWidget(self.level_card)
+        self._level_changed(self._level_idx)
         lay.addWidget(self.ai_card)
 
         # time controls ----------------------------------------------
@@ -208,7 +214,9 @@ class StartScreen(QWidget):
             ol.addWidget(cb, 1 + i // 2, i % 2)
         from PySide6.QtWidgets import QSpinBox
         rating_row = QHBoxLayout()
-        rating_row.addWidget(QLabel("Your Elo (affects Brilliant/Great generosity, like chess.com):"))
+        rating_row.addWidget(QLabel(
+            "Your playing rating \u2014 not a difficulty slider (it only adjusts "
+            "how generous Brilliant/Great/Miss calls are, like chess.com):"))
         self.rating_spin = QSpinBox()
         self.rating_spin.setRange(400, 3000)
         self.rating_spin.setValue(1500)
@@ -295,9 +303,11 @@ class StartScreen(QWidget):
 
     def _level_changed(self, idx: int):
         self._level_idx = int(idx)
+        for i, btn in enumerate(self.level_btns):
+            btn.setChecked(i == self._level_idx)
         lv: Level = LEVELS[self._level_idx]
-        self.level_name.setText(lv.name)
-        self.level_elo.setText(f"Elo {lv.elo_label}")
+        self.level_name.setText(f"{lv.name}")
+        self.level_elo.setText(f"Engine strength: {lv.elo_label} Elo")
         self.level_desc.setText(lv.description)
 
     def _theme_changed(self, *_):
@@ -368,10 +378,10 @@ class StartScreen(QWidget):
             def progress(done, total):
                 self._signals.pack_done.emit(False,
                                              f"Downloading {done}/{total}\u2026")
-            ok = download_online_pack(progress)
+            ok, err = download_online_pack(progress)
             msg = ("Online themes ready \u2014 they now appear in the theme lists."
                    if ok else
-                   "Download finished with errors. Check your internet connection.")
+                   f"Download failed \u2014 {err or 'unknown error'}")
             self._signals.pack_done.emit(ok, msg)
 
         threading.Thread(target=work, daemon=True).start()
